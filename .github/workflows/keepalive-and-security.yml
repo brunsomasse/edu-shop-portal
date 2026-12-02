@@ -2,7 +2,7 @@ name: Supabase Keep-Alive & Build Check
 
 on:
   schedule:
-    - cron: '0 8 */4 * *'
+    - cron: '0 8 */2 * *'
   push:
     branches: [main, dev]
   pull_request:
