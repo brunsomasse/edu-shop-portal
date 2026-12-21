@@ -67,15 +67,6 @@ export default function ClientPortalModal({ isOpen, onClose, session, initialCon
     if (initialContext.accountType) setAccountType(initialContext.accountType);
   }, [isOpen, initialContext]);
 
-  useEffect(() => {
-    if (session?.user) {
-      if (isAdmin && !initialContext?.tab) {
-        setActiveTab('admin');
-      }
-      fetchUserData();
-    }
-  }, [session, isAdmin]);
-
   const fetchUserData = async () => {
     const { data: docs } = await supabase
       .from('document_submissions')
@@ -105,6 +96,15 @@ export default function ClientPortalModal({ isOpen, onClose, session, initialCon
       setInqEdits(nextInqEdits);
     }
   };
+
+  useEffect(() => {
+    if (session?.user) {
+      if (isAdmin && !initialContext?.tab) {
+        setActiveTab('admin');
+      }
+      fetchUserData();
+    }
+  }, [session, isAdmin, initialContext?.tab]);
 
   if (!isOpen) return null;
 

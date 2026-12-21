@@ -86,6 +86,68 @@ const formatCategoryLabel = (rawCategory) => {
   return rawCategory;
 };
 
+function AnimatedCard({ data, colSpan = 'col-span-1', tick, onAddToCart, onRequestQuote }) {
+  const currentIndex = tick % data.images.length;
+  const activeItem = data.labels[currentIndex];
+  const activePrice = data.prices[currentIndex];
+
+  const handleCardAddToCart = (e) => {
+    e.stopPropagation();
+    onAddToCart?.({
+      id: `${data.key}-${currentIndex}`,
+      title: `${data.title} — ${activeItem}`,
+      price: activePrice,
+    });
+  };
+
+  return (
+    <div
+      onClick={() =>
+        onRequestQuote(data.portalCategory, `CIF Quote Request: ${data.title} (${activeItem})`)
+      }
+      className={`group relative h-96 bg-slate-900 overflow-hidden cursor-pointer ${colSpan}`}
+    >
+      {data.images.map((img, idx) => (
+        <img
+          key={idx}
+          src={img}
+          alt={data.labels[idx]}
+          className={`absolute inset-0 w-full h-full object-cover transition-all duration-1000 ease-in-out ${
+            currentIndex === idx ? 'opacity-70 group-hover:scale-105' : 'opacity-0'
+          }`}
+        />
+      ))}
+      <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/30 to-transparent" />
+
+      <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
+        <span className="bg-slate-900/80 backdrop-blur text-white text-xs font-semibold px-3 py-1.5 border border-white/15">
+          Est. ${activePrice.toLocaleString('en-US')}
+        </span>
+        <button
+          type="button"
+          onClick={handleCardAddToCart}
+          className="bg-blue-900/90 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wider px-3 py-1.5 border border-white/20 flex items-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <ShoppingCart className="w-3.5 h-3.5" />
+          Add
+        </button>
+      </div>
+
+      <div className="absolute bottom-0 left-0 p-8 w-full flex justify-between items-end">
+        <div>
+          <p className="text-blue-400 font-bold uppercase tracking-widest text-xs mb-2">
+            {data.tagline}: <span className="text-white">{activeItem}</span>
+          </p>
+          <h3 className="text-2xl md:text-3xl font-light text-white">{data.title}</h3>
+        </div>
+        <div className="bg-white/10 backdrop-blur p-4 rounded-none border border-white/20 group-hover:bg-white group-hover:text-slate-900 transition-colors">
+          <ArrowUpRight className="w-6 h-6" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Shop({ onOpenPortal, onAddToCart }) {
   const [tick, setTick] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -205,68 +267,6 @@ export default function Shop({ onOpenPortal, onAddToCart }) {
     });
   };
 
-  const AnimatedCard = ({ data, colSpan = 'col-span-1' }) => {
-    const currentIndex = tick % data.images.length;
-    const activeItem = data.labels[currentIndex];
-    const activePrice = data.prices[currentIndex];
-
-    const handleCardAddToCart = (e) => {
-      e.stopPropagation();
-      onAddToCart?.({
-        id: `${data.key}-${currentIndex}`,
-        title: `${data.title} — ${activeItem}`,
-        price: activePrice,
-      });
-    };
-
-    return (
-      <div
-        onClick={() =>
-          handleRequestQuote(data.portalCategory, `CIF Quote Request: ${data.title} (${activeItem})`)
-        }
-        className={`group relative h-96 bg-slate-900 overflow-hidden cursor-pointer ${colSpan}`}
-      >
-        {data.images.map((img, idx) => (
-          <img
-            key={idx}
-            src={img}
-            alt={data.labels[idx]}
-            className={`absolute inset-0 w-full h-full object-cover transition-all duration-1000 ease-in-out ${
-              currentIndex === idx ? 'opacity-70 group-hover:scale-105' : 'opacity-0'
-            }`}
-          />
-        ))}
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-slate-900/30 to-transparent" />
-
-        <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
-          <span className="bg-slate-900/80 backdrop-blur text-white text-xs font-semibold px-3 py-1.5 border border-white/15">
-            Est. ${activePrice.toLocaleString('en-US')}
-          </span>
-          <button
-            type="button"
-            onClick={handleCardAddToCart}
-            className="bg-blue-900/90 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wider px-3 py-1.5 border border-white/20 flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <ShoppingCart className="w-3.5 h-3.5" />
-            Add
-          </button>
-        </div>
-
-        <div className="absolute bottom-0 left-0 p-8 w-full flex justify-between items-end">
-          <div>
-            <p className="text-blue-400 font-bold uppercase tracking-widest text-xs mb-2">
-              {data.tagline}: <span className="text-white">{activeItem}</span>
-            </p>
-            <h3 className="text-2xl md:text-3xl font-light text-white">{data.title}</h3>
-          </div>
-          <div className="bg-white/10 backdrop-blur p-4 rounded-none border border-white/20 group-hover:bg-white group-hover:text-slate-900 transition-colors">
-            <ArrowUpRight className="w-6 h-6" />
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   const dynamicCategories = [
     'All',
     ...Array.from(new Set(products.map((item) => item.category))),
@@ -295,11 +295,11 @@ export default function Shop({ onOpenPortal, onAddToCart }) {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <AnimatedCard data={categories.cars} colSpan="md:col-span-2" />
-          <AnimatedCard data={categories.tech} colSpan="md:col-span-1" />
-          <AnimatedCard data={categories.appliances} colSpan="md:col-span-1" />
-          <AnimatedCard data={categories.energy} colSpan="md:col-span-1" />
-          <AnimatedCard data={categories.industrial} colSpan="md:col-span-1" />
+          <AnimatedCard data={categories.cars} colSpan="md:col-span-2" tick={tick} onAddToCart={onAddToCart} onRequestQuote={handleRequestQuote} />
+          <AnimatedCard data={categories.tech} colSpan="md:col-span-1" tick={tick} onAddToCart={onAddToCart} onRequestQuote={handleRequestQuote} />
+          <AnimatedCard data={categories.appliances} colSpan="md:col-span-1" tick={tick} onAddToCart={onAddToCart} onRequestQuote={handleRequestQuote} />
+          <AnimatedCard data={categories.energy} colSpan="md:col-span-1" tick={tick} onAddToCart={onAddToCart} onRequestQuote={handleRequestQuote} />
+          <AnimatedCard data={categories.industrial} colSpan="md:col-span-1" tick={tick} onAddToCart={onAddToCart} onRequestQuote={handleRequestQuote} />
 
           <div className="md:col-span-3 border border-slate-300 bg-white p-12 flex flex-col md:flex-row justify-between items-start md:items-center hover:border-blue-900 transition-colors group mt-6">
             <div>
