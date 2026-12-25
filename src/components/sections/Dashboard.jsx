@@ -1,7 +1,23 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Pencil, Trash2, Eye, EyeOff, X, FileText, ExternalLink } from 'lucide-react';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Eye,
+  EyeOff,
+  X,
+  FileText,
+  ExternalLink,
+  ShoppingBag,
+  Clock,
+  CheckCircle2,
+  Sparkles,
+  ArrowRight,
+  Calendar,
+} from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import InvoiceModal from '../modals/InvoiceModal';
+import ArticleModal from '../modals/ArticleModal';
 
 const EMPTY_PRODUCT_FORM = {
   title: '',
@@ -49,6 +65,36 @@ const PAYMENT_STATUS_BADGES = {
   refunded: 'bg-slate-100 text-slate-700',
 };
 
+const PREFERRED_INSIGHT_CATEGORIES = new Set(['opportunity', 'visa', 'news']);
+
+const INSIGHT_BADGE_STYLES = {
+  guide: 'bg-blue-50 text-blue-700 border border-blue-200',
+  visa: 'bg-indigo-50 text-indigo-700 border border-indigo-200',
+  cost: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+  news: 'bg-amber-50 text-amber-700 border border-amber-200',
+  opportunity: 'bg-cyan-50 text-cyan-800 border border-cyan-200',
+};
+
+const getSafeHttpUrl = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+};
+
+const formatItemsSummary = (items) => {
+  if (!Array.isArray(items) || items.length === 0) return 'No items listed';
+  const labels = items.map((item, idx) => {
+    const title = item?.title || item?.name || `Item #${idx + 1}`;
+    const qty = Number(item?.quantity || 1);
+    return qty > 1 ? `${title} × ${qty}` : title;
+  });
+  return labels.join(', ');
+};
+
 export default function Dashboard({ session }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -60,7 +106,10 @@ export default function Dashboard({ session }) {
   const [messageType, setMessageType] = useState('');
 
   const [profile, setProfile] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [orders, setOrders] = useState([]);
+  const [latestOpportunities, setLatestOpportunities] = useState([]);
+  const [selectedArticle, setSelectedArticle] = useState(null);
 
   // RBAC Product Management State (instructor / admin)
   const [products, setProducts] = useState([]);
@@ -157,32 +206,73 @@ export default function Dashboard({ session }) {
     setInsightsLoading(false);
   }, []);
 
+  const fetchLatestOpportunities = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('insights')
+      .select('id, slug, category, title, summary, content, external_url, is_published, published_at')
+      .eq('is_published', true)
+      .order('published_at', { ascending: false })
+      .order('id', { ascending: true });
+
+    if (!error && Array.isArray(data)) {
+      const preferred = data.filter((item) =>
+        PREFERRED_INSIGHT_CATEGORIES.has((item.category || '').trim().toLowerCase())
+      );
+      const others = data.filter(
+        (item) => !PREFERRED_INSIGHT_CATEGORIES.has((item.category || '').trim().toLowerCase())
+      );
+      setLatestOpportunities([...preferred, ...others].slice(0, 3));
+    } else {
+      setLatestOpportunities([]);
+    }
+  }, []);
+
   const fetchProfileAndOrders = useCallback(
     async (userId) => {
-      const { data: profileData } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
+      setProfileLoading(true);
+      try {
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
 
-      if (profileData) {
-        setProfile(profileData);
-        if (profileData.role === 'instructor' || profileData.role === 'admin') {
+        const resolvedRole =
+          !profileError && profileData?.role
+            ? String(profileData.role).trim().toLowerCase()
+            : 'customer';
+
+        const safeProfile =
+          !profileError && profileData
+            ? { ...profileData, role: resolvedRole }
+            : { id: userId, role: 'customer' };
+
+        setProfile(safeProfile);
+
+        if (resolvedRole === 'instructor' || resolvedRole === 'admin') {
           fetchManagedProducts();
         }
-        if (profileData.role === 'admin') {
+        if (resolvedRole === 'admin') {
           fetchAdminOrders();
           fetchAdminInsights();
         }
+      } catch {
+        setProfile({ id: userId, role: 'customer' });
+      } finally {
+        setProfileLoading(false);
       }
 
-      const { data: ordersData } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false });
+      try {
+        const { data: ordersData } = await supabase
+          .from('orders')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false });
 
-      if (ordersData) setOrders(ordersData);
+        setOrders(Array.isArray(ordersData) ? ordersData : []);
+      } catch {
+        setOrders([]);
+      }
     },
     [fetchManagedProducts, fetchAdminOrders, fetchAdminInsights]
   );
@@ -190,16 +280,22 @@ export default function Dashboard({ session }) {
   useEffect(() => {
     if (session?.user) {
       fetchProfileAndOrders(session.user.id);
-    } else {
-      setProfile(null);
-      setOrders([]);
-      setProducts([]);
-      setAdminOrders([]);
-      setOrderEdits({});
-      setBuyerEmails({});
-      setAdminInsights([]);
+      fetchLatestOpportunities();
+      window.addEventListener('insights-updated', fetchLatestOpportunities);
+      return () => window.removeEventListener('insights-updated', fetchLatestOpportunities);
     }
-  }, [session, fetchProfileAndOrders]);
+
+    setProfile(null);
+    setProfileLoading(false);
+    setOrders([]);
+    setProducts([]);
+    setAdminOrders([]);
+    setOrderEdits({});
+    setBuyerEmails({});
+    setAdminInsights([]);
+    setLatestOpportunities([]);
+    return undefined;
+  }, [session, fetchProfileAndOrders, fetchLatestOpportunities]);
 
   const handleAuth = async (e) => {
     e.preventDefault();
@@ -639,18 +735,48 @@ export default function Dashboard({ session }) {
     );
   }
 
+  const rawRole = (profile?.role || '').trim().toLowerCase();
+  const roleLabel = profileLoading
+    ? 'Loading...'
+    : rawRole === 'admin'
+      ? 'ADMIN'
+      : rawRole === 'instructor'
+        ? 'INSTRUCTOR'
+        : 'CUSTOMER';
+
+  const activeOrdersCount = orders.filter((o) => {
+    const statusKey = (o.status || 'pending').toLowerCase();
+    return statusKey === 'pending' || statusKey === 'paid' || statusKey === 'processing';
+  }).length;
+  const pendingPaymentCount = orders.filter((o) => {
+    const statusKey = (o.status || 'pending').toLowerCase();
+    const paymentKey = (o.payment_status || 'unpaid').toLowerCase();
+    return statusKey !== 'cancelled' && paymentKey === 'unpaid';
+  }).length;
+  const completedOrdersCount = orders.filter(
+    (o) => (o.status || 'pending').toLowerCase() === 'completed'
+  ).length;
+
   return (
     <section id="dashboard" className="max-w-7xl mx-auto px-4 py-10">
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-indigo-100 text-indigo-700">
-            Role: {profile?.role || 'Loading...'}
+          <span
+            className={`text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded ${
+              roleLabel === 'ADMIN'
+                ? 'bg-amber-100 text-amber-800'
+                : roleLabel === 'INSTRUCTOR'
+                  ? 'bg-indigo-100 text-indigo-700'
+                  : 'bg-blue-50 text-blue-900'
+            }`}
+          >
+            Role: {roleLabel}
           </span>
           <h2 className="text-xl font-bold text-gray-900 mt-2">{session.user.email}</h2>
         </div>
         <button
           onClick={handleSignOut}
-          className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50"
+          className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
         >
           Sign Out
         </button>
@@ -1384,27 +1510,95 @@ export default function Dashboard({ session }) {
         </div>
       )}
 
-      {/* Order History (All Authenticated Roles) */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-        <h3 className="text-lg font-bold text-gray-900 mb-4">Your Enrolled Resources & Orders</h3>
+      {/* Order History & Fulfillment Overview (All Authenticated Roles) */}
+      <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
+        <div className="mb-5">
+          <h3 className="text-lg font-bold text-gray-900">Your Enrolled Resources & Orders</h3>
+          <p className="text-sm text-gray-500">
+            Track order progress, payment status, shipments, and printable invoices.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Active Orders
+              </p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{activeOrdersCount}</p>
+            </div>
+            <div className="p-2.5 rounded-lg bg-blue-100 text-blue-900">
+              <ShoppingBag className="w-5 h-5" aria-hidden />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Pending Payment
+              </p>
+              <p className="text-2xl font-bold text-amber-700 mt-1">{pendingPaymentCount}</p>
+            </div>
+            <div className="p-2.5 rounded-lg bg-amber-100 text-amber-700">
+              <Clock className="w-5 h-5" aria-hidden />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Completed
+              </p>
+              <p className="text-2xl font-bold text-emerald-700 mt-1">{completedOrdersCount}</p>
+            </div>
+            <div className="p-2.5 rounded-lg bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="w-5 h-5" aria-hidden />
+            </div>
+          </div>
+        </div>
+
         {orders.length === 0 ? (
-          <p className="text-sm text-gray-500">No orders recorded yet. Add items from the catalog and checkout!</p>
+          <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-blue-50/40 p-8 text-center">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-blue-900/10 text-blue-900">
+              <Sparkles className="w-6 h-6" aria-hidden />
+            </div>
+            <h4 className="text-lg font-bold text-slate-900">Welcome to your dashboard</h4>
+            <p className="text-sm text-slate-600 max-w-md mx-auto mt-1.5">
+              You don&apos;t have any orders yet. Explore our vetted global catalog or read the latest scholarship and visa updates to get started.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <a
+                href="#shop"
+                className="inline-flex items-center gap-2 bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold uppercase tracking-wider px-5 py-3 rounded-lg transition-colors"
+              >
+                Browse Global Shop
+                <ArrowRight className="w-4 h-4" aria-hidden />
+              </a>
+              <a
+                href="#insights"
+                className="inline-flex items-center gap-2 bg-white border border-slate-300 hover:border-blue-900 text-slate-800 hover:text-blue-900 text-xs font-bold uppercase tracking-wider px-5 py-3 rounded-lg transition-colors"
+              >
+                Explore Scholarships & Insights
+              </a>
+            </div>
+          </div>
         ) : (
           <div className="space-y-4">
             {orders.map((order) => {
               const statusKey = (order.status || 'pending').toLowerCase();
               const paymentKey = (order.payment_status || 'unpaid').toLowerCase();
+              const invoiceLabel = order.invoice_number || `INV-${order.id.slice(0, 8).toUpperCase()}`;
+              const safeTrackingUrl = getSafeHttpUrl(order.tracking_url);
+              const itemsCount = Array.isArray(order.items) ? order.items.length : 0;
+
               return (
                 <div
                   key={order.id}
-                  className="border border-gray-100 rounded-lg p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-gray-50"
+                  className="border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-slate-50/70"
                 >
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-gray-900">
-                        {order.invoice_number || `Order #${order.id.slice(0, 8)}`} •{' '}
-                        {Array.isArray(order.items) ? order.items.length : 0} item(s)
-                      </p>
+                      <p className="text-sm font-bold text-slate-900">{invoiceLabel}</p>
                       <span
                         className={`px-2 py-0.5 rounded text-[11px] font-semibold capitalize ${
                           ORDER_STATUS_BADGES[statusKey] || ORDER_STATUS_BADGES.pending
@@ -1420,37 +1614,43 @@ export default function Dashboard({ session }) {
                         {paymentKey}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500">
-                      {new Date(order.created_at).toLocaleDateString()}
+                    <p className="text-xs font-medium text-slate-700 break-words">
+                      {formatItemsSummary(order.items)}
                     </p>
-                    {order.tracking_url && (
-                      <a
-                        href={order.tracking_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-900 hover:underline"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        Track / Access Delivery
-                      </a>
-                    )}
+                    <p className="text-xs text-slate-500">
+                      {itemsCount} item(s) • Ordered {new Date(order.created_at).toLocaleDateString()}
+                    </p>
                     {order.fulfillment_notes && (
-                      <p className="text-xs text-gray-600">{order.fulfillment_notes}</p>
+                      <p className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-1.5 mt-1">
+                        <span className="font-semibold text-slate-800">Note: </span>
+                        {order.fulfillment_notes}
+                      </p>
                     )}
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-bold text-gray-900">
-                      ${Number(order.total_amount).toFixed(2)}
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    <span className="text-lg font-bold text-slate-900">
+                      ${Number(order.total_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                     </span>
+                    {safeTrackingUrl && (
+                      <a
+                        href={safeTrackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 border border-blue-900/25 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-semibold rounded-lg transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                        Track Shipment
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
                         setSelectedInvoice({ order, buyerEmail: session.user.email })
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                     >
-                      <FileText className="w-3.5 h-3.5" />
-                      Invoice
+                      <FileText className="w-3.5 h-3.5" aria-hidden />
+                      View / Print Invoice
                     </button>
                   </div>
                 </div>
@@ -1460,11 +1660,77 @@ export default function Dashboard({ session }) {
         )}
       </div>
 
+      {/* Latest Opportunities Strip */}
+      {latestOpportunities.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
+            <div>
+              <h3 className="text-lg font-bold text-gray-900">Latest Opportunities</h3>
+              <p className="text-sm text-gray-500">
+                Newest published scholarship, visa, and portal updates.
+              </p>
+            </div>
+            <a
+              href="#insights"
+              className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-blue-900 hover:underline self-start sm:self-auto"
+            >
+              View All Insights
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden />
+            </a>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {latestOpportunities.map((article) => {
+              const catKey = (article.category || 'guide').trim().toLowerCase();
+              const catLabel = catKey.charAt(0).toUpperCase() + catKey.slice(1);
+              const badgeClass =
+                INSIGHT_BADGE_STYLES[catKey] ||
+                'bg-slate-100 text-slate-700 border border-slate-200';
+              return (
+                <button
+                  key={article.id}
+                  type="button"
+                  onClick={() => setSelectedArticle(article)}
+                  className="text-left border-t-4 border-[#19C3C7] border-x border-b border-x-slate-200 border-b-slate-200 rounded-b-xl bg-slate-50 hover:bg-white p-5 flex flex-col justify-between gap-3 transition-colors cursor-pointer group"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider ${badgeClass}`}
+                      >
+                        {catLabel}
+                      </span>
+                      {article.published_at && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                          <Calendar className="w-3 h-3" aria-hidden />
+                          {new Date(article.published_at).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="font-semibold text-slate-900 leading-snug group-hover:text-blue-900 transition-colors">
+                      {article.title}
+                    </h4>
+                    {article.summary && (
+                      <p className="text-xs text-slate-600 line-clamp-2">{article.summary}</p>
+                    )}
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2F6BFF]">
+                    Read article
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" aria-hidden />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <InvoiceModal
         order={selectedInvoice?.order}
         buyerEmail={selectedInvoice?.buyerEmail}
         onClose={() => setSelectedInvoice(null)}
       />
+
+      <ArticleModal article={selectedArticle} onClose={() => setSelectedArticle(null)} />
     </section>
   );
 }
