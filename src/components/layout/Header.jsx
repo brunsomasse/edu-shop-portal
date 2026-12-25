@@ -119,7 +119,7 @@ export default function Header({ isScrolled, mobileMenuOpen, setMobileMenuOpen, 
           <a href="#shop" className="hover:text-blue-500 transition-colors">
             Global Shop
           </a>
-          <a href="#contact" className="hover:text-blue-500 transition-colors">
+          <a href="#insights" className="hover:text-blue-500 transition-colors">
             Insights
           </a>
         </nav>
@@ -180,7 +180,7 @@ export default function Header({ isScrolled, mobileMenuOpen, setMobileMenuOpen, 
               Global Shop
             </a>
             <a
-              href="#contact"
+              href="#insights"
               onClick={() => setMobileMenuOpen(false)}
               className="hover:text-blue-900"
             >
