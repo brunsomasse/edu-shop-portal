@@ -16,6 +16,24 @@ const EMPTY_PRODUCT_FORM = {
 
 const ORDER_STATUSES = ['pending', 'paid', 'processing', 'completed', 'cancelled'];
 const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'];
+const INSIGHT_CATEGORIES = ['guide', 'visa', 'cost', 'news', 'opportunity'];
+
+const EMPTY_INSIGHT_FORM = {
+  title: '',
+  slug: '',
+  category: 'guide',
+  summary: '',
+  content: '',
+  external_url: '',
+  is_published: true,
+};
+
+const slugifyTitle = (value) =>
+  value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 
 const ORDER_STATUS_BADGES = {
   pending: 'bg-amber-50 text-amber-700 border border-amber-200',
@@ -36,8 +54,10 @@ export default function Dashboard({ session }) {
   const [password, setPassword] = useState('');
   const [roleSelection, setRoleSelection] = useState('student');
   const [isSignUp, setIsSignUp] = useState(false);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+  const [messageType, setMessageType] = useState('');
 
   const [profile, setProfile] = useState(null);
   const [orders, setOrders] = useState([]);
@@ -60,6 +80,16 @@ export default function Dashboard({ session }) {
   const [savingOrderId, setSavingOrderId] = useState(null);
   const [buyerEmails, setBuyerEmails] = useState({});
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+
+  // Admin Insights Manager State
+  const [adminInsights, setAdminInsights] = useState([]);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [showInsightForm, setShowInsightForm] = useState(false);
+  const [editingInsightId, setEditingInsightId] = useState(null);
+  const [insightSlugTouched, setInsightSlugTouched] = useState(false);
+  const [insightForm, setInsightForm] = useState(EMPTY_INSIGHT_FORM);
+  const [insightFeedback, setInsightFeedback] = useState({ type: '', text: '' });
+  const [savingInsight, setSavingInsight] = useState(false);
 
   const canManageProducts = profile?.role === 'instructor' || profile?.role === 'admin';
   const isAdmin = profile?.role === 'admin';
@@ -113,6 +143,20 @@ export default function Dashboard({ session }) {
     setAdminOrdersLoading(false);
   }, []);
 
+  const fetchAdminInsights = useCallback(async () => {
+    setInsightsLoading(true);
+    const { data, error } = await supabase
+      .from('insights')
+      .select('id, slug, category, title, summary, content, external_url, is_published, published_at')
+      .order('published_at', { ascending: false })
+      .order('id', { ascending: true });
+
+    if (!error && data) {
+      setAdminInsights(data);
+    }
+    setInsightsLoading(false);
+  }, []);
+
   const fetchProfileAndOrders = useCallback(
     async (userId) => {
       const { data: profileData } = await supabase
@@ -128,6 +172,7 @@ export default function Dashboard({ session }) {
         }
         if (profileData.role === 'admin') {
           fetchAdminOrders();
+          fetchAdminInsights();
         }
       }
 
@@ -139,7 +184,7 @@ export default function Dashboard({ session }) {
 
       if (ordersData) setOrders(ordersData);
     },
-    [fetchManagedProducts, fetchAdminOrders]
+    [fetchManagedProducts, fetchAdminOrders, fetchAdminInsights]
   );
 
   useEffect(() => {
@@ -152,6 +197,7 @@ export default function Dashboard({ session }) {
       setAdminOrders([]);
       setOrderEdits({});
       setBuyerEmails({});
+      setAdminInsights([]);
     }
   }, [session, fetchProfileAndOrders]);
 
@@ -159,6 +205,22 @@ export default function Dashboard({ session }) {
     e.preventDefault();
     setLoading(true);
     setMessage('');
+    setMessageType('');
+
+    if (isForgotPassword) {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/#reset-password`,
+      });
+      if (error) {
+        setMessageType('error');
+        setMessage(error.message);
+      } else {
+        setMessageType('success');
+        setMessage('Password reset link sent! Check your email inbox (and spam folder) to set a new password.');
+      }
+      setLoading(false);
+      return;
+    }
 
     if (isSignUp) {
       const { error } = await supabase.auth.signUp({
@@ -166,10 +228,14 @@ export default function Dashboard({ session }) {
         password,
         options: { data: { role: roleSelection } },
       });
+      setMessageType(error ? 'error' : 'success');
       setMessage(error ? error.message : 'Account created! Check your email or sign in.');
     } else {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) setMessage(error.message);
+      if (error) {
+        setMessageType('error');
+        setMessage(error.message);
+      }
     }
     setLoading(false);
   };
@@ -329,6 +395,117 @@ export default function Dashboard({ session }) {
     setSavingOrderId(null);
   };
 
+  const openCreateInsightForm = () => {
+    setEditingInsightId(null);
+    setInsightSlugTouched(false);
+    setInsightForm(EMPTY_INSIGHT_FORM);
+    setInsightFeedback({ type: '', text: '' });
+    setShowInsightForm(true);
+  };
+
+  const openEditInsightForm = (insight) => {
+    setEditingInsightId(insight.id);
+    setInsightSlugTouched(true);
+    setInsightForm({
+      title: insight.title || '',
+      slug: insight.slug || '',
+      category: (insight.category || 'guide').toLowerCase(),
+      summary: insight.summary || '',
+      content: insight.content || '',
+      external_url: insight.external_url || '',
+      is_published: Boolean(insight.is_published),
+    });
+    setInsightFeedback({ type: '', text: '' });
+    setShowInsightForm(true);
+  };
+
+  const handleSaveInsight = async (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    setSavingInsight(true);
+    setInsightFeedback({ type: '', text: '' });
+
+    const existing = editingInsightId
+      ? adminInsights.find((item) => item.id === editingInsightId)
+      : null;
+
+    const payload = {
+      title: insightForm.title.trim(),
+      slug: (insightForm.slug || slugifyTitle(insightForm.title)).trim(),
+      category: insightForm.category.trim().toLowerCase() || 'guide',
+      summary: insightForm.summary.trim() || null,
+      content: insightForm.content.trim() || null,
+      external_url: insightForm.external_url.trim() || null,
+      is_published: Boolean(insightForm.is_published),
+    };
+
+    if (payload.is_published && !existing?.published_at) {
+      payload.published_at = new Date().toISOString();
+    }
+
+    let error;
+    if (editingInsightId) {
+      ({ error } = await supabase
+        .from('insights')
+        .update(payload)
+        .eq('id', editingInsightId));
+    } else {
+      ({ error } = await supabase.from('insights').insert(payload));
+    }
+
+    if (error) {
+      setInsightFeedback({ type: 'error', text: error.message });
+    } else {
+      setInsightFeedback({
+        type: 'success',
+        text: editingInsightId ? 'Insight updated.' : 'Insight created.',
+      });
+      setShowInsightForm(false);
+      setEditingInsightId(null);
+      await fetchAdminInsights();
+      window.dispatchEvent(new Event('insights-updated'));
+    }
+    setSavingInsight(false);
+  };
+
+  const handleToggleInsightPublished = async (insight) => {
+    if (!isAdmin) return;
+    setInsightFeedback({ type: '', text: '' });
+    const nextPublished = !insight.is_published;
+    const updatePayload = { is_published: nextPublished };
+    if (nextPublished && !insight.published_at) {
+      updatePayload.published_at = new Date().toISOString();
+    }
+
+    const { error } = await supabase
+      .from('insights')
+      .update(updatePayload)
+      .eq('id', insight.id);
+
+    if (error) {
+      setInsightFeedback({ type: 'error', text: error.message });
+    } else {
+      await fetchAdminInsights();
+      window.dispatchEvent(new Event('insights-updated'));
+    }
+  };
+
+  const handleDeleteInsight = async (insight) => {
+    if (!isAdmin) return;
+    if (!window.confirm(`Permanently delete "${insight.title}"?`)) return;
+
+    setInsightFeedback({ type: '', text: '' });
+    const { error } = await supabase.from('insights').delete().eq('id', insight.id);
+
+    if (error) {
+      setInsightFeedback({ type: 'error', text: error.message });
+    } else {
+      setInsightFeedback({ type: 'success', text: `"${insight.title}" deleted.` });
+      await fetchAdminInsights();
+      window.dispatchEvent(new Event('insights-updated'));
+    }
+  };
+
   const filteredAdminOrders =
     orderStatusFilter === 'all'
       ? adminOrders
@@ -338,10 +515,16 @@ export default function Dashboard({ session }) {
     return (
       <section id="portal-auth" className="max-w-md mx-auto my-12 bg-white p-8 rounded-xl shadow-md border border-gray-200">
         <h2 className="text-2xl font-bold text-gray-900 mb-2">
-          {isSignUp ? 'Create Portal Account' : 'Portal Sign In'}
+          {isForgotPassword
+            ? 'Reset Password'
+            : isSignUp
+              ? 'Create Portal Account'
+              : 'Portal Sign In'}
         </h2>
         <p className="text-sm text-gray-500 mb-6">
-          Access your student courses, instructor blueprints, or admin controls.
+          {isForgotPassword
+            ? 'Enter your email address and we will send you a password reset link.'
+            : 'Access your student courses, instructor blueprints, or admin controls.'}
         </p>
 
         <form onSubmit={handleAuth} className="space-y-4">
@@ -356,18 +539,35 @@ export default function Dashboard({ session }) {
             />
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Password</label>
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500"
-            />
-          </div>
+          {!isForgotPassword && (
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-sm font-medium text-gray-700">Password</label>
+                {!isSignUp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsForgotPassword(true);
+                      setMessage('');
+                      setMessageType('');
+                    }}
+                    className="text-xs font-medium text-indigo-600 hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500"
+              />
+            </div>
+          )}
 
-          {isSignUp && (
+          {isSignUp && !isForgotPassword && (
             <div>
               <label className="block text-sm font-medium text-gray-700">Account Role</label>
               <select
@@ -381,23 +581,60 @@ export default function Dashboard({ session }) {
             </div>
           )}
 
-          {message && <p className="text-sm text-indigo-600 font-medium">{message}</p>}
+          {message && (
+            <p
+              className={`text-sm font-medium ${
+                messageType === 'error'
+                  ? 'text-red-600'
+                  : messageType === 'success'
+                    ? 'text-emerald-700'
+                    : 'text-indigo-600'
+              }`}
+            >
+              {message}
+            </p>
+          )}
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 rounded-lg transition-colors"
+            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 rounded-lg transition-colors cursor-pointer"
           >
-            {loading ? 'Processing...' : isSignUp ? 'Sign Up' : 'Sign In'}
+            {loading
+              ? 'Processing...'
+              : isForgotPassword
+                ? 'Send Reset Link'
+                : isSignUp
+                  ? 'Sign Up'
+                  : 'Sign In'}
           </button>
         </form>
 
-        <button
-          onClick={() => setIsSignUp(!isSignUp)}
-          className="mt-4 w-full text-center text-sm text-indigo-600 hover:underline"
-        >
-          {isSignUp ? 'Already have an account? Sign In' : 'Need an account? Register'}
-        </button>
+        {isForgotPassword ? (
+          <button
+            type="button"
+            onClick={() => {
+              setIsForgotPassword(false);
+              setMessage('');
+              setMessageType('');
+            }}
+            className="mt-4 w-full text-center text-sm text-indigo-600 hover:underline cursor-pointer"
+          >
+            Back to Sign In
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setIsSignUp(!isSignUp);
+              setMessage('');
+              setMessageType('');
+            }}
+            className="mt-4 w-full text-center text-sm text-indigo-600 hover:underline cursor-pointer"
+          >
+            {isSignUp ? 'Already have an account? Sign In' : 'Need an account? Register'}
+          </button>
+        )}
       </section>
     );
   }
@@ -878,6 +1115,270 @@ export default function Dashboard({ session }) {
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Admin Insights Manager */}
+      {isAdmin && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-5">
+            <div>
+              <h3 className="text-lg font-bold text-gray-900">Insights Manager</h3>
+              <p className="text-sm text-gray-500">
+                Publish guides, visa checklists, cost breakdowns, news, and opportunities.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openCreateInsightForm}
+              className="inline-flex items-center gap-2 bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold uppercase tracking-wider px-4 py-2.5 rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Insight
+            </button>
+          </div>
+
+          {insightFeedback.text && (
+            <div
+              className={`mb-4 px-4 py-3 rounded-lg text-sm font-medium ${
+                insightFeedback.type === 'error'
+                  ? 'bg-red-50 text-red-700 border border-red-200'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              }`}
+            >
+              {insightFeedback.text}
+            </div>
+          )}
+
+          {showInsightForm && (
+            <form
+              onSubmit={handleSaveInsight}
+              className="mb-6 bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4"
+            >
+              <div className="flex justify-between items-center border-b border-slate-200 pb-3">
+                <h4 className="font-bold text-slate-900">
+                  {editingInsightId ? 'Edit Insight' : 'Create Insight'}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setShowInsightForm(false)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                    Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={insightForm.title}
+                    onChange={(e) => {
+                      const nextTitle = e.target.value;
+                      setInsightForm((prev) => ({
+                        ...prev,
+                        title: nextTitle,
+                        slug: insightSlugTouched ? prev.slug : slugifyTitle(nextTitle),
+                      }));
+                    }}
+                    placeholder="e.g., X1 Visa Checklist"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                    Slug *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={insightForm.slug}
+                    onChange={(e) => {
+                      setInsightSlugTouched(true);
+                      setInsightForm({ ...insightForm, slug: e.target.value });
+                    }}
+                    placeholder="x1-visa-checklist"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                    Category *
+                  </label>
+                  <select
+                    value={insightForm.category}
+                    onChange={(e) => setInsightForm({ ...insightForm, category: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm capitalize"
+                  >
+                    {INSIGHT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                    External URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={insightForm.external_url}
+                    onChange={(e) =>
+                      setInsightForm({ ...insightForm, external_url: e.target.value })
+                    }
+                    placeholder="https://official-source.example"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
+                  />
+                </div>
+
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={insightForm.is_published}
+                      onChange={(e) =>
+                        setInsightForm({ ...insightForm, is_published: e.target.checked })
+                      }
+                      className="rounded border-slate-300"
+                    />
+                    Publish on public site
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Summary
+                </label>
+                <textarea
+                  rows={2}
+                  value={insightForm.summary}
+                  onChange={(e) => setInsightForm({ ...insightForm, summary: e.target.value })}
+                  placeholder="Short card summary shown in the Insights section..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Content (Markdown)
+                </label>
+                <textarea
+                  rows={6}
+                  value={insightForm.content}
+                  onChange={(e) => setInsightForm({ ...insightForm, content: e.target.value })}
+                  placeholder={'## Heading\n\nWrite article content in **Markdown**...'}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm font-mono"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowInsightForm(false)}
+                  className="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingInsight}
+                  className="px-5 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {savingInsight ? 'Saving...' : editingInsightId ? 'Save Changes' : 'Create Insight'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {insightsLoading ? (
+            <p className="text-sm text-gray-500">Loading insights...</p>
+          ) : adminInsights.length === 0 ? (
+            <p className="text-sm text-gray-500">No insights found in Supabase yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-gray-200 text-xs font-bold uppercase tracking-wider text-gray-500">
+                    <th className="py-3 pr-4">Title</th>
+                    <th className="py-3 px-4">Category</th>
+                    <th className="py-3 px-4">Published</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 pl-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-sm">
+                  {adminInsights.map((insight) => (
+                    <tr key={insight.id} className="hover:bg-gray-50">
+                      <td className="py-3 pr-4">
+                        <div className="font-semibold text-gray-900">{insight.title}</div>
+                        <div className="text-xs font-mono text-gray-400">{insight.slug}</div>
+                      </td>
+                      <td className="py-3 px-4 capitalize text-gray-600">{insight.category}</td>
+                      <td className="py-3 px-4 text-xs text-gray-500">
+                        {insight.published_at
+                          ? new Date(insight.published_at).toLocaleDateString()
+                          : '—'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-semibold ${
+                            insight.is_published
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-gray-100 text-gray-600'
+                          }`}
+                        >
+                          {insight.is_published ? 'Published' : 'Draft'}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-4 text-right">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditInsightForm(insight)}
+                            title="Edit insight"
+                            className="p-1.5 text-gray-600 hover:text-blue-900 rounded hover:bg-blue-50 cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleInsightPublished(insight)}
+                            title={insight.is_published ? 'Move to draft' : 'Publish insight'}
+                            className="p-1.5 text-gray-600 hover:text-amber-700 rounded hover:bg-amber-50 cursor-pointer"
+                          >
+                            {insight.is_published ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteInsight(insight)}
+                            title="Delete permanently"
+                            className="p-1.5 text-gray-600 hover:text-red-700 rounded hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
