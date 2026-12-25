@@ -9,12 +9,16 @@ import Cart from './components/sections/Cart';
 import Dashboard from './components/sections/Dashboard';
 import Footer from './components/layout/Footer';
 import ClientPortalModal from './components/modals/ClientPortalModal';
+import ResetPasswordModal from './components/modals/ResetPasswordModal';
 
 export default function App() {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [portalOpen, setPortalOpen] = useState(false);
   const [portalContext, setPortalContext] = useState(null);
+  const [resetModalOpen, setResetModalOpen] = useState(() =>
+    window.location.hash.includes('reset-password')
+  );
   const [session, setSession] = useState(null);
 
   const [cartItems, setCartItems] = useState(() => {
@@ -30,20 +34,40 @@ export default function App() {
 
   useEffect(() => {
     const handleScroll = () => setIsScrolled(window.scrollY > 50);
+    const handleHashChange = () => {
+      if (window.location.hash.includes('reset-password')) {
+        setResetModalOpen(true);
+      }
+    };
     window.addEventListener('scroll', handleScroll);
+    window.addEventListener('hashchange', handleHashChange);
 
     supabase.auth.getSession()
       .then(({ data }) => setSession(data?.session ?? null))
       .catch((err) => console.error('Supabase session error:', err));
 
-    const { data } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+    const { data } = supabase.auth.onAuthStateChange((event, currentSession) => {
       setSession(currentSession);
+      if (event === 'PASSWORD_RECOVERY') {
+        setResetModalOpen(true);
+      }
     });
 
     return () => {
       window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('hashchange', handleHashChange);
       data?.subscription?.unsubscribe();
     };
+  }, []);
+
+  const handleCloseResetModal = useCallback(() => {
+    setResetModalOpen(false);
+    if (
+      window.location.hash.includes('reset-password') ||
+      window.location.hash.includes('type=recovery')
+    ) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
   }, []);
 
   useEffect(() => {
@@ -138,6 +162,12 @@ export default function App() {
         onClose={() => setPortalOpen(false)}
         session={session}
         initialContext={portalContext}
+      />
+
+      <ResetPasswordModal
+        isOpen={resetModalOpen}
+        onClose={handleCloseResetModal}
+        session={session}
       />
     </div>
   );
