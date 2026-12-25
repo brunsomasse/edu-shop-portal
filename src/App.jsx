@@ -4,6 +4,7 @@ import Header from './components/layout/Header';
 import Hero from './components/sections/Hero';
 import Study from './components/sections/Study';
 import Shop from './components/sections/Shop';
+import Insights from './components/sections/Insights';
 import Cart from './components/sections/Cart';
 import Dashboard from './components/sections/Dashboard';
 import Footer from './components/layout/Footer';
@@ -108,6 +109,7 @@ export default function App() {
         <Hero onOpenPortal={openPortal} />
         <Study onOpenPortal={openPortal} />
         <Shop onOpenPortal={openPortal} onAddToCart={handleAddToCart} />
+        <Insights />
         {session && <Dashboard session={session} />}
       </main>
       <Footer onOpenPortal={openPortal} />
