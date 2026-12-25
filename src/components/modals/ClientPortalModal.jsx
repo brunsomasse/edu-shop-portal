@@ -112,6 +112,23 @@ export default function ClientPortalModal({ isOpen, onClose, session, initialCon
     e.preventDefault();
     setFeedback({ type: '', text: '' });
 
+    if (authMode === 'forgot') {
+      setLoading(true);
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/#reset-password`,
+      });
+      if (error) {
+        setFeedback({ type: 'error', text: error.message });
+      } else {
+        setFeedback({
+          type: 'success',
+          text: 'Password reset link sent! Check your email inbox (and spam folder) to set a new password.',
+        });
+      }
+      setLoading(false);
+      return;
+    }
+
     if (authMode === 'signup' && !isPasswordStrong) {
       setFeedback({
         type: 'error',
@@ -341,12 +358,18 @@ export default function ClientPortalModal({ isOpen, onClose, session, initialCon
 
               <div className="mb-6">
                 <h4 className="text-2xl font-semibold text-slate-900 tracking-tight">
-                  {authMode === 'login' ? 'Welcome back' : 'Create your portal account'}
+                  {authMode === 'login'
+                    ? 'Welcome back'
+                    : authMode === 'forgot'
+                      ? 'Reset your password'
+                      : 'Create your portal account'}
                 </h4>
                 <p className="text-sm text-slate-500 mt-1">
                   {authMode === 'login'
                     ? 'Sign in to access your submitted documents and active inquiries.'
-                    : 'Register as a student candidate or institutional trade partner.'}
+                    : authMode === 'forgot'
+                      ? 'Enter your account email and we will send you a password reset link.'
+                      : 'Register as a student candidate or institutional trade partner.'}
                 </p>
               </div>
 
@@ -476,51 +499,67 @@ export default function ClientPortalModal({ isOpen, onClose, session, initialCon
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={authMode === 'signup' ? 8 : 6}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={authMode === 'signup' ? 'Create a strong password' : 'Enter your password'}
-                      className="w-full rounded-xl border border-slate-300 pl-10 pr-11 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition-all"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer p-1"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-
-                  {authMode === 'signup' && (
-                    <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {passwordRules.map((rule) => (
-                        <div
-                          key={rule.label}
-                          className={`flex items-center gap-2 text-[11px] font-medium transition-colors ${
-                            rule.valid ? 'text-emerald-700' : 'text-slate-500'
-                          }`}
+                {authMode !== 'forgot' && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-semibold text-slate-700">Password</label>
+                      {authMode === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('forgot');
+                            setFeedback({ type: '', text: '' });
+                          }}
+                          className="text-xs font-semibold text-blue-900 hover:underline cursor-pointer"
                         >
-                          <span
-                            className={`w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0 ${
-                              rule.valid ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-transparent'
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={authMode === 'signup' ? 8 : 6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={authMode === 'signup' ? 'Create a strong password' : 'Enter your password'}
+                        className="w-full rounded-xl border border-slate-300 pl-10 pr-11 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900/20 focus:border-blue-900 transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer p-1"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+
+                    {authMode === 'signup' && (
+                      <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {passwordRules.map((rule) => (
+                          <div
+                            key={rule.label}
+                            className={`flex items-center gap-2 text-[11px] font-medium transition-colors ${
+                              rule.valid ? 'text-emerald-700' : 'text-slate-500'
                             }`}
                           >
-                            <Check className="w-2.5 h-2.5" />
-                          </span>
-                          <span>{rule.label}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                            <span
+                              className={`w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0 ${
+                                rule.valid ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-transparent'
+                              }`}
+                            >
+                              <Check className="w-2.5 h-2.5" />
+                            </span>
+                            <span>{rule.label}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -531,11 +570,30 @@ export default function ClientPortalModal({ isOpen, onClose, session, initialCon
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <>
-                      <span>{authMode === 'login' ? 'Access Client Portal' : 'Create Secure Account'}</span>
+                      <span>
+                        {authMode === 'login'
+                          ? 'Access Client Portal'
+                          : authMode === 'forgot'
+                            ? 'Send Reset Link'
+                            : 'Create Secure Account'}
+                      </span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
                 </button>
+
+                {authMode === 'forgot' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('login');
+                      setFeedback({ type: '', text: '' });
+                    }}
+                    className="w-full text-center text-xs font-semibold text-slate-600 hover:text-blue-900 pt-1 cursor-pointer"
+                  >
+                    Back to Sign In
+                  </button>
+                )}
               </form>
             </div>
           </div>
